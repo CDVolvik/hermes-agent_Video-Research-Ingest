@@ -80,6 +80,18 @@ def download_with_fallbacks(url: str, output_pattern: str, work_dir: Path) -> No
         "yt-dlp",
         "--no-playlist",
         "--write-info-json",
+        # YouTube extraction now requires a JS runtime; only deno is enabled by
+        # default and this machine has node. Without this, every attempt 403s.
+        "--js-runtimes",
+        os.getenv("VIDEO_RESEARCH_JS_RUNTIMES", "node"),
+        # The default android_vr client hands back media URLs that 403 on this
+        # machine; tv_simply still serves them.
+        "--extractor-args",
+        os.getenv("VIDEO_RESEARCH_EXTRACTOR_ARGS", "youtube:player_client=tv_simply"),
+        # Frames only need a legible still, so cap the pull instead of grabbing
+        # the 4K AV1 track on hour-long sources.
+        "-f",
+        os.getenv("VIDEO_RESEARCH_FORMAT", "b[height<=720]/bv*[height<=720]+ba/b"),
         "-o",
         output_pattern,
     ]
