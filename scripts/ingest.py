@@ -82,6 +82,7 @@ def main() -> None:
         "format_name": media["format_name"],
         "frames": frames,
         "transcript_source": transcript["transcript_source"],
+        "transcript_errors": transcript["transcript_errors"],
         "subtitle_file": source.get("subtitle_path").name if source.get("subtitle_path") else None,
         "download_metadata": curated_download_metadata,
         "download_metadata_path": str(raw_download_metadata_path) if raw_download_metadata_path else None,
@@ -134,6 +135,9 @@ def main() -> None:
     print(f"metadata_path={run_dir / 'metadata.json'}")
     print(f"frames_dir={frames_dir}")
     print(f"transcript_path={transcript['transcript_path']}")
+    if not transcript["transcript_text"]:
+        reasons = "; ".join(transcript["transcript_errors"]) or "no transcriber produced text"
+        print(f"warning: transcript is empty ({transcript['transcript_source']}): {reasons}", file=sys.stderr)
 
     if args.export_obsidian:
         exported = export_note_to_obsidian(note_path)

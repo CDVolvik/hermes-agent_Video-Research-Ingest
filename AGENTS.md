@@ -56,7 +56,7 @@ When onboarding or configuring the repo for someone else, agents should either:
 - ask which fallback subtitle language(s) the user prefers, or
 - explicitly state that Spanish is the default fallback when no preference is provided
 
-Agents should inspect `metadata.json` field `transcript_source`.
+Agents should inspect `metadata.json` fields `transcript_source` (e.g. `faster-whisper:large-v3-turbo@cuda`) and `transcript_errors` (every failed transcription attempt, empty when none failed).
 
 ## Safe usage rules
 - Do not hard-code private vault paths.
