@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 import json
 import os
 import shutil
@@ -69,7 +69,7 @@ def download_video(url: str, work_dir: Path) -> dict[str, Any]:
         "title": title,
         "video_platform": str(platform).lower(),
         "channel_or_author": channel,
-        "subtitle_path": pick_best_subtitle(subtitle_candidates),
+        "subtitle_path": pick_best_subtitle(subtitle_candidates, (metadata.get("subtitles") or {}).keys()),
         "download_metadata": metadata,
     }
 
@@ -134,13 +134,30 @@ def download_with_fallbacks(url: str, output_pattern: str, work_dir: Path) -> No
 
 
 
-def pick_best_subtitle(candidates: list[Path]) -> Path | None:
+def pick_best_subtitle(candidates: list[Path], manual_languages: Iterable[str] = ()) -> Path | None:
     if not candidates:
         return None
 
-    preferred_tokens = [".en-orig.", ".en.", ".es."]
-    for token in preferred_tokens:
-        match = next((p for p in candidates if token in p.name), None)
+    # yt-dlp lists uploader captions under `subtitles` and machine ones under
+    # `automatic_captions`; the file names don't say which is which. An uploaded
+    # track beats the raw `-orig` auto-captions, but only within its own language.
+    manual = set(manual_languages)
+    for language in ("en", "es"):
+        match = next(
+            (p for p in candidates if subtitle_language(p) in manual and subtitle_language(p).split("-")[0] == language),
+            None,
+        )
+        if match:
+            return match
+        match = next((p for p in candidates if f".{language}-orig." in p.name), None)
+        if match:
+            return match
+        match = next((p for p in candidates if f".{language}." in p.name), None)
         if match:
             return match
     return candidates[0]
+
+
+def subtitle_language(path: Path) -> str:
+    # source.en-orig.vtt -> en-orig
+    return path.name[len("source."):-len(path.suffix)] if path.name.startswith("source.") else path.stem
