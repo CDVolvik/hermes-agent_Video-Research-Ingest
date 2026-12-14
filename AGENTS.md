@@ -77,6 +77,7 @@ Agents should inspect `metadata.json` fields `transcript_source` (e.g. `faster-w
 - `OBSIDIAN_VAULT_PATH`
 - `VIDEO_RESEARCH_INGEST_SUBFOLDER`
 - `VIDEO_RESEARCH_INGEST_OUTPUT_DIR`
+- `VIDEO_RESEARCH_EXTRACTOR_ARGS`: passed to yt-dlp `--extractor-args` only when set (needs yt-dlp >= 2026.12.12 with yt-dlp-ejs)
 
 ## Suggested agent workflow
 1. Run `python3 scripts/setup.py`

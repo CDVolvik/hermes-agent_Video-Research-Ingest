@@ -84,10 +84,6 @@ def download_with_fallbacks(url: str, output_pattern: str, work_dir: Path) -> No
         # default and this machine has node. Without this, every attempt 403s.
         "--js-runtimes",
         os.getenv("VIDEO_RESEARCH_JS_RUNTIMES", "node"),
-        # The default android_vr client hands back media URLs that 403 on this
-        # machine; tv_simply still serves them.
-        "--extractor-args",
-        os.getenv("VIDEO_RESEARCH_EXTRACTOR_ARGS", "youtube:player_client=tv_simply"),
         # Frames only need a legible still, so cap the pull instead of grabbing
         # the 4K AV1 track on hour-long sources.
         "-f",
@@ -95,6 +91,11 @@ def download_with_fallbacks(url: str, output_pattern: str, work_dir: Path) -> No
         "-o",
         output_pattern,
     ]
+    # yt-dlp >= 2026.12.12 with yt-dlp-ejs serves full formats from its default
+    # clients; tv_simply now needs a GVS PO token. Override only when asked.
+    extractor_args = os.getenv("VIDEO_RESEARCH_EXTRACTOR_ARGS", "").strip()
+    if extractor_args:
+        base_args[1:1] = ["--extractor-args", extractor_args]
 
     primary_languages = os.getenv("VIDEO_RESEARCH_PRIMARY_SUBTITLE_LANGS", "en.*,en")
     fallback_languages = os.getenv("VIDEO_RESEARCH_FALLBACK_SUBTITLE_LANGS", "es.*,es")
