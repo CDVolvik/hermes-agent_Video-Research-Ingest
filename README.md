@@ -82,7 +82,7 @@ Why this is a good default:
 Required binaries:
 - `ffmpeg`
 - `ffprobe`
-- `yt-dlp` for URL ingest
+- `yt-dlp` for URL ingest, version 2026.12.12 or newer with `yt-dlp-ejs` (pinned in `requirements.txt`). Older builds fail YouTube's JS challenge and see only images ("Requested format is not available"). Update every machine that runs ingest, including the GPU host: `python -m pip install -U -r requirements.txt`.
 
 Python packages currently used:
 ```bash

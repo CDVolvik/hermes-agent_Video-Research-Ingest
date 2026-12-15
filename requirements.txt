@@ -1,2 +1,4 @@
 faster-whisper
 openai
+# 2026.12.12 + yt-dlp-ejs solves YouTube's JS challenge; 2026.08.19 sees images only.
+yt-dlp[default]>=2026.12.12
