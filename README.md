@@ -51,9 +51,14 @@ This repository started as a scaffold and is now a working local MVP.
 ## Recommended fallback strategy
 The default transcription chain is:
 1. subtitles/VTT first
-2. local `faster-whisper`
+2. local `faster-whisper`, with `device=auto`: CUDA first (`large-v3-turbo`, float16), then CPU (`base`, int8)
 3. optional OpenAI-compatible API
 4. empty transcript with explicit metadata marker if none are available
+
+Local whisper writes `transcript.vtt` from its segments, so the note's timestamped sections work
+without subtitles. Every failed attempt is recorded in `metadata.json` → `transcript_errors`, and an
+empty transcript prints a `warning:` line on stderr. On Windows, the DLLs from the pip
+`nvidia-cublas-cu12` / `nvidia-cudnn-cu12` wheels are put on `PATH` automatically before CUDA loads.
 
 This keeps the tool:
 - free-first
@@ -77,7 +82,7 @@ Why this is a good default:
 Required binaries:
 - `ffmpeg`
 - `ffprobe`
-- `yt-dlp` for URL ingest
+- `yt-dlp` for URL ingest, version 2026.12.12 or newer with `yt-dlp-ejs` (pinned in `requirements.txt`). Older builds fail YouTube's JS challenge and see only images ("Requested format is not available"). Update every machine that runs ingest, including the GPU host: `python -m pip install -U -r requirements.txt`.
 
 Python packages currently used:
 ```bash
@@ -103,9 +108,9 @@ Key variables:
 - `VIDEO_RESEARCH_PRIMARY_SUBTITLE_LANGS=en.*,en`
 - `VIDEO_RESEARCH_FALLBACK_SUBTITLE_LANGS=es.*,es`
 - `VIDEO_RESEARCH_TRANSCRIBER=auto`
-- `VIDEO_RESEARCH_WHISPER_MODEL=base`
-- `VIDEO_RESEARCH_WHISPER_DEVICE=auto`
-- `VIDEO_RESEARCH_WHISPER_COMPUTE_TYPE=int8`
+- `VIDEO_RESEARCH_WHISPER_MODEL=` (unset: `large-v3-turbo` on CUDA, `base` on CPU)
+- `VIDEO_RESEARCH_WHISPER_DEVICE=auto` (`auto` falls back to CPU; `cuda` or `cpu` never switch)
+- `VIDEO_RESEARCH_WHISPER_COMPUTE_TYPE=` (unset: `float16` on CUDA, `int8` on CPU)
 - `OBSIDIAN_VAULT_PATH=`
 - `VIDEO_RESEARCH_INGEST_SUBFOLDER=Research/Video Research Ingest`
 - `VIDEO_RESEARCH_INGEST_OUTPUT_DIR=./output`
@@ -190,7 +195,7 @@ For a representative generated note, see:
 
 Recommended agent behavior:
 - run the pipeline, then inspect generated files
-- read `metadata.json` and check `transcript_source`
+- read `metadata.json` and check `transcript_source` and `transcript_errors`
 - never assume transcript quality without checking artifacts
 - ask the user for preferred fallback subtitle language(s) during setup when possible
 - if the user does not choose, use the repo default fallback of Spanish

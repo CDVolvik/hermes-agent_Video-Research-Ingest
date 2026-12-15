@@ -65,7 +65,7 @@ When configuring this for another user, either ask their preferred fallback subt
 2. Run the ingest command
 3. Read `metadata.json`
 4. Read `note.md`
-5. Check `metadata.json["transcript_source"]`
+5. Check `metadata.json["transcript_source"]` and `metadata.json["transcript_errors"]`
 6. Report limitations if transcript quality is weak or missing
 7. Export to Obsidian only if the vault path is confirmed
 

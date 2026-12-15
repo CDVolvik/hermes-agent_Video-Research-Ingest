@@ -29,6 +29,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Leave artifacts only in output/ and do not copy note + metadata into local-library/notes/<batch-name>/",
     )
+    parser.add_argument(
+        "--continue-on-error",
+        action="store_true",
+        help="Keep ingesting after a per-source failure; failures are listed in INDEX.md and the run exits 1 at the end.",
+    )
     return parser.parse_args()
 
 
@@ -100,7 +105,7 @@ def copy_entry_to_local_library(entry: dict[str, object], batch_dir: Path, index
     return updated
 
 
-def build_batch_index(*, batch_name: str, entries: list[dict[str, object]]) -> str:
+def build_batch_index(*, batch_name: str, entries: list[dict[str, object]], failed: list[dict[str, str]] | None = None) -> str:
     lines = [
         f"# Operational video batch — {batch_name}",
         "",
@@ -134,6 +139,11 @@ def build_batch_index(*, batch_name: str, entries: list[dict[str, object]]) -> s
             ]
         )
 
+    if failed:
+        lines.extend(["## Failed sources", ""])
+        for failure in failed:
+            lines.extend([f"- `{failure['source']}` — {failure['error']}", ""])
+
     return "\n".join(lines).strip() + "\n"
 
 
@@ -144,10 +154,18 @@ def main() -> None:
         raise SystemExit("No sources found in input file.")
 
     copied_entries: list[dict[str, object]] = []
+    failed_entries: list[dict[str, str]] = []
     batch_dir = ensure_dir(LOCAL_LIBRARY_NOTES_DIR / args.batch_name)
 
     for index, source in enumerate(sources, start=1):
-        ingest_result = run_ingest(source)
+        try:
+            ingest_result = run_ingest(source)
+        except Exception as exc:  # noqa: BLE001 — one bad source must not sink the batch
+            if not args.continue_on_error:
+                raise
+            failed_entries.append({"source": source, "error": str(exc)[-500:]})
+            print(f"failed[{index}]={source}")
+            continue
         entry = load_entry(ingest_result)
         if args.skip_local_library_copy:
             copied_entries.append(entry)
@@ -156,10 +174,16 @@ def main() -> None:
         print(f"completed[{index}]={entry['title']}")
 
     index_path = batch_dir / "INDEX.md"
-    index_path.write_text(build_batch_index(batch_name=args.batch_name, entries=copied_entries), encoding="utf-8")
+    index_path.write_text(
+        build_batch_index(batch_name=args.batch_name, entries=copied_entries, failed=failed_entries),
+        encoding="utf-8",
+    )
     print(f"batch_dir={batch_dir}")
     print(f"index_path={index_path}")
     print(f"count={len(copied_entries)}")
+    print(f"failures={len(failed_entries)}")
+    if failed_entries:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

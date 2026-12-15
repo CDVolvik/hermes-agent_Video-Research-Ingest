@@ -56,7 +56,7 @@ When onboarding or configuring the repo for someone else, agents should either:
 - ask which fallback subtitle language(s) the user prefers, or
 - explicitly state that Spanish is the default fallback when no preference is provided
 
-Agents should inspect `metadata.json` field `transcript_source`.
+Agents should inspect `metadata.json` fields `transcript_source` (e.g. `faster-whisper:large-v3-turbo@cuda`) and `transcript_errors` (every failed transcription attempt, empty when none failed).
 
 ## Safe usage rules
 - Do not hard-code private vault paths.
@@ -77,6 +77,7 @@ Agents should inspect `metadata.json` field `transcript_source`.
 - `OBSIDIAN_VAULT_PATH`
 - `VIDEO_RESEARCH_INGEST_SUBFOLDER`
 - `VIDEO_RESEARCH_INGEST_OUTPUT_DIR`
+- `VIDEO_RESEARCH_EXTRACTOR_ARGS`: passed to yt-dlp `--extractor-args` only when set (needs yt-dlp >= 2026.12.12 with yt-dlp-ejs)
 
 ## Suggested agent workflow
 1. Run `python3 scripts/setup.py`
