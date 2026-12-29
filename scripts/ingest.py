@@ -45,8 +45,17 @@ def main() -> None:
     frames_dir = ensure_dir(run_dir / "frames")
 
     source = acquire_source(args.input, run_dir)
-    media = probe_media(source["video_path"])
-    frames = extract_representative_frames(source["video_path"], frames_dir)
+    video_missing = source["video_path"] is None
+    if video_missing:
+        media = {
+            "duration_seconds": float(source["download_metadata"].get("duration") or 0),
+            "size_bytes": 0,
+            "format_name": "",
+        }
+        frames = []
+    else:
+        media = probe_media(source["video_path"])
+        frames = extract_representative_frames(source["video_path"], frames_dir)
     transcript = build_transcript(source["video_path"], source.get("subtitle_path"), run_dir)
 
     raw_download_metadata = source.get("download_metadata", {}) or {}
@@ -80,6 +89,8 @@ def main() -> None:
         "duration": seconds_to_hhmmss(media["duration_seconds"]),
         "size_bytes": media["size_bytes"],
         "format_name": media["format_name"],
+        "video_file_missing": video_missing,
+        "video_error": source["video_error"][-500:],
         "frames": frames,
         "transcript_source": transcript["transcript_source"],
         "transcript_errors": transcript["transcript_errors"],
@@ -92,7 +103,9 @@ def main() -> None:
         },
     }
 
-    frame_index = "\n".join(f"- `{item['relative_path']}` — {item['label']}" for item in frames) or "- No frames extracted"
+    frame_index = "\n".join(f"- `{item['relative_path']}` — {item['label']}" for item in frames) or (
+        "- No frames: the video file is missing (download failed)" if video_missing else "- No frames extracted"
+    )
 
     transcript_vtt_path = run_dir / "transcript.vtt"
     analysis = analyze_transcript(
@@ -135,6 +148,8 @@ def main() -> None:
     print(f"metadata_path={run_dir / 'metadata.json'}")
     print(f"frames_dir={frames_dir}")
     print(f"transcript_path={transcript['transcript_path']}")
+    if video_missing:
+        print(f"warning: video file is missing, note built from captions only: {source['video_error']}", file=sys.stderr)
     if not transcript["transcript_text"]:
         reasons = "; ".join(transcript["transcript_errors"]) or "no transcriber produced text"
         print(f"warning: transcript is empty ({transcript['transcript_source']}): {reasons}", file=sys.stderr)

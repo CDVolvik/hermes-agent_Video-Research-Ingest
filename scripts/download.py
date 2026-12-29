@@ -8,7 +8,7 @@ import json
 import os
 import shutil
 
-from utils import ensure_dir, is_url, run_command_optional, slugify, which_required
+from utils import clean_vtt_text, ensure_dir, is_url, run_command_optional, slugify, which_required
 
 
 def acquire_source(input_value: str, work_dir: Path) -> dict[str, Any]:
@@ -24,6 +24,7 @@ def acquire_source(input_value: str, work_dir: Path) -> dict[str, Any]:
         "source_url": "",
         "source_file": str(local_path),
         "video_path": copied,
+        "video_error": "",
         "title": local_path.stem,
         "video_platform": "local",
         "channel_or_author": "",
@@ -39,24 +40,30 @@ def download_video(url: str, work_dir: Path) -> dict[str, Any]:
     base = work_dir / "source"
     output_pattern = str(base) + ".%(ext)s"
 
-    download_with_fallbacks(url, output_pattern, work_dir)
+    video_error = download_with_fallbacks(url, output_pattern, work_dir)
 
     video_candidates = [
-        p for p in work_dir.iterdir() if p.is_file() and p.name.startswith("source.") and p.suffix != ".json"
+        p for p in work_dir.iterdir() if p.is_file() and p.name.startswith("source.") and p.suffix not in (".json", ".srt", ".vtt", ".part", ".ytdl")
     ]
     subtitle_candidates = sorted(
-        [p for p in work_dir.iterdir() if p.is_file() and p.name.startswith("source.") and ".vtt" in p.name]
+        [p for p in work_dir.iterdir() if p.is_file() and p.name.startswith("source.") and p.suffix in (".vtt", ".srt")]
     )
     info_candidates = [p for p in work_dir.iterdir() if p.is_file() and p.name.startswith("source.") and p.suffix == ".json"]
 
-    video_path = next((p for p in video_candidates if ".vtt" not in p.name), None)
+    # After a failed download, whatever is on disk may be half a file or a video
+    # track without its audio, so none of it counts as the video.
+    video_path = None if video_error else next(iter(video_candidates), None)
     info_path = info_candidates[0] if info_candidates else None
-    if video_path is None:
-        raise RuntimeError("yt-dlp completed but no source video file was found")
+    if video_path is None and not video_error:
+        video_error = "yt-dlp completed but no source video file was found"
 
     metadata = {}
     if info_path:
         metadata = json.loads(info_path.read_text(encoding="utf-8"))
+
+    subtitle_path = pick_best_subtitle(subtitle_candidates, (metadata.get("subtitles") or {}).keys())
+    if video_path is None and not has_caption_text(subtitle_path):
+        raise RuntimeError(video_error)
 
     title = metadata.get("title") or slugify(url)
     channel = metadata.get("channel") or metadata.get("uploader") or ""
@@ -66,16 +73,23 @@ def download_video(url: str, work_dir: Path) -> dict[str, Any]:
         "source_url": url,
         "source_file": "",
         "video_path": video_path,
+        "video_error": video_error,
         "title": title,
         "video_platform": str(platform).lower(),
         "channel_or_author": channel,
-        "subtitle_path": pick_best_subtitle(subtitle_candidates, (metadata.get("subtitles") or {}).keys()),
+        "subtitle_path": subtitle_path,
         "download_metadata": metadata,
     }
 
 
 
-def download_with_fallbacks(url: str, output_pattern: str, work_dir: Path) -> None:
+def has_caption_text(path: Path | None) -> bool:
+    return path is not None and bool(clean_vtt_text(path.read_text(encoding="utf-8", errors="ignore")))
+
+
+
+def download_with_fallbacks(url: str, output_pattern: str, work_dir: Path) -> str:
+    """Return "" on success, else the last error; captions may still be in work_dir."""
     base_args = [
         "yt-dlp",
         "--no-playlist",
@@ -128,10 +142,10 @@ def download_with_fallbacks(url: str, output_pattern: str, work_dir: Path) -> No
     for args in attempts:
         result = run_command_optional(args, cwd=work_dir)
         if result.returncode == 0:
-            return
+            return ""
         last_error = (result.stderr or result.stdout or "").strip()
 
-    raise RuntimeError(f"yt-dlp failed after fallback attempts: {last_error}")
+    return f"yt-dlp failed after fallback attempts: {last_error}"
 
 
 
