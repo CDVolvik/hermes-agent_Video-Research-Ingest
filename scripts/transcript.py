@@ -37,7 +37,7 @@ class LocalTranscript:
     errors: list[str] = field(default_factory=list)
 
 
-def build_transcript(video_path: Path, subtitle_path: Path | None, work_dir: Path) -> dict[str, Any]:
+def build_transcript(video_path: Path | None, subtitle_path: Path | None, work_dir: Path) -> dict[str, Any]:
     transcript_vtt = work_dir / "transcript.vtt"
     transcript_txt = work_dir / "transcript.txt"
 

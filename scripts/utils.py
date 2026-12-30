@@ -46,6 +46,19 @@ def ensure_dir(path: Path) -> Path:
     return path
 
 
+def create_run_dir(root: Path, name: str) -> Path:
+    """Create a folder no other run uses; a taken name gets -2, -3 and so on."""
+    ensure_dir(root)
+    attempt = 1
+    while True:
+        path = root / (name if attempt == 1 else f"{name}-{attempt}")
+        try:
+            path.mkdir()
+            return path
+        except FileExistsError:
+            attempt += 1
+
+
 def utc_today() -> str:
     return datetime.now(timezone.utc).date().isoformat()
 
@@ -133,21 +146,20 @@ def probe_media(path: Path) -> dict[str, Any]:
 
 
 def clean_vtt_text(raw: str) -> str:
+    """Return only the words shown on screen: the lines under a cue's `-->` timing."""
     lines: list[str] = []
     last_line = ""
+    in_cue = False
     for line in raw.splitlines():
+        # Only a truly empty line ends a cue; YouTube puts a lone space inside cues.
+        if not line:
+            in_cue = False
+            continue
+        if "-->" in line:
+            in_cue = True
+            continue
         stripped = line.strip()
-        if not stripped:
-            continue
-        if stripped == "WEBVTT":
-            continue
-        if re.match(r"^\d+$", stripped):
-            continue
-        if "-->" in stripped:
-            continue
-        if stripped.startswith("NOTE"):
-            continue
-        if stripped.startswith("Kind:") or stripped.startswith("Language:"):
+        if not in_cue or re.match(r"^\d+$", stripped):
             continue
         stripped = re.sub(r"<[^>]+>", "", stripped)
         stripped = re.sub(r"\[[^\]]+\]", "", stripped)
@@ -156,3 +168,24 @@ def clean_vtt_text(raw: str) -> str:
             lines.append(stripped)
             last_line = stripped
     return "\n".join(lines)
+
+
+SECRET_PATTERNS = [
+    # Any link, whole: credentials also sit in the user part and the path.
+    r"(?<![a-z0-9+.-])[a-z0-9+.-]*(?::|%3a)(?:\\?/|%2f){2}\S+",
+    # A link without its scheme, or just its path and query.
+    r"(?<!\S)[^\s?]*\?[^\s=]*=\S*",
+    # Headers whose whole value is private.
+    r"\b(?:authorization|cookie)\b[\"']?\s*[:=].*",
+    r"\bbearer\s+\S+",
+    # token=..., "api_key": "...", signature: ...
+    r"(?<![\w-])[\w-]*(?:token|api[_-]?key|secret|passw(?:or)?d|signature|\bsig|credentials?|session(?:[_-]?id)?)"
+    r"[\"']?\s*[:=]\s*(?:\"[^\"]*\"|'[^']*'|\S+)",
+]
+
+
+def redact_secrets(text: str) -> str:
+    """Remove links and credentials from a tool's error text so it can be saved or printed."""
+    for pattern in SECRET_PATTERNS:
+        text = re.sub(pattern, "[removed]", text, flags=re.IGNORECASE)
+    return text
