@@ -16,26 +16,30 @@ CAPTIONS = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello there\n\n00:00:02.000
 STALLED = "ERROR: [download] Got error: The read operation timed out. Giving up after 10 retries"
 
 
-def fake_yt_dlp(files: dict[str, str], returncode: int):
-    """Stand in for yt-dlp: leave these files behind and exit with this code."""
+def fake_yt_dlp(*attempts: tuple[dict[str, str], int], error: str = STALLED):
+    """Stand in for yt-dlp: each attempt leaves its files behind and exits with its code; the last one repeats."""
+    remaining = list(attempts)
 
     def run(args, cwd=None):
+        files, returncode = remaining.pop(0) if len(remaining) > 1 else remaining[0]
         for name, text in files.items():
             (Path(cwd) / name).write_text(text, encoding="utf-8")
-        return subprocess.CompletedProcess(args, returncode, "", STALLED if returncode else "")
+        return subprocess.CompletedProcess(args, returncode, "", error if returncode else "")
 
     return run
 
 
 @pytest.fixture
 def run_ingest(tmp_path, monkeypatch, capsys):
-    def run(files, returncode):
+    def run(files, returncode, then=(), url=URL, error=STALLED):
+        """`then` holds the (files, returncode) of later attempts; the warning lands in result["stderr"]."""
         monkeypatch.setenv("VIDEO_RESEARCH_INGEST_OUTPUT_DIR", str(tmp_path))
         monkeypatch.setattr(download, "which_required", lambda binary: binary)
-        monkeypatch.setattr(download, "run_command_optional", fake_yt_dlp(files, returncode))
-        monkeypatch.setattr(sys, "argv", ["ingest.py", "--input", URL])
+        monkeypatch.setattr(download, "run_command_optional", fake_yt_dlp((files, returncode), *then, error=error))
+        monkeypatch.setattr(sys, "argv", ["ingest.py", "--input", url])
         ingest.main()
-        return batch_ingest.parse_ingest_output(capsys.readouterr().out)
+        captured = capsys.readouterr()
+        return {**batch_ingest.parse_ingest_output(captured.out), "stderr": captured.err}
 
     return run
 
@@ -74,8 +78,10 @@ def test_success_without_a_finished_video_file_uses_captions(run_ingest):
         {"source.mp4.part": "half"},
         {"source.en.vtt": "WEBVTT\n", "source.mp4.part": "half"},
         {"source.en.vtt.part": CAPTIONS, "source.mp4.part": "half"},
+        {"source.en.vtt": "WEBVTT\n\nSTYLE\n::cue { color: lime; }\n"},
+        {"source.en.vtt": "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0\n\nNOTE\nmade by a tool\n"},
     ],
-    ids=["no-captions", "empty-captions", "half-captions"],
+    ids=["no-captions", "empty-captions", "half-captions", "style-only", "header-and-note-only"],
 )
 def test_failed_download_without_usable_captions_still_fails(run_ingest, files):
     with pytest.raises(RuntimeError, match="timed out"):
@@ -93,3 +99,89 @@ def test_finished_download_is_not_marked_missing(run_ingest, monkeypatch):
     assert metadata["video_file_missing"] is False
     assert metadata["video_error"] == ""
     assert metadata["duration_seconds"] == 5.0
+
+
+def read_metadata(result):
+    return json.loads(Path(result["metadata_path"]).read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize(
+    "leak",
+    [
+        "https://cdn.example.invalid/media?token=SECRET123",
+        "https://someone:SECRET123@cdn.example.invalid/media",
+        "https://cdn.example.invalid/SECRET123/media.m3u8",
+        "https%3A%2F%2Fcdn.example.invalid%2Fmedia%3Ftoken%3DSECRET123",
+        "HTTPSConnectionPool(host='cdn.example.invalid', port=443) with url: /media?expires=1&x=SECRET123",
+        r"https:\/\/cdn.example.invalid\/SECRET123",
+        "'access_token': 'SECRET123'",
+        'password: "two words SECRET123"',
+        "Authorization: Bearer SECRET123",
+        "Cookie: a=1; session=SECRET123",
+    ],
+    ids=["query", "userinfo", "path", "encoded", "no-scheme", "escaped", "field", "quoted", "bearer", "cookie"],
+)
+def test_download_error_hides_credentials_everywhere_it_is_reported(run_ingest, leak):
+    error = f"WARNING: retrying {leak}\nERROR: HTTP Error 403: Forbidden for {leak}\n{STALLED}"
+    result = run_ingest({"source.info.json": INFO, "source.en.vtt": CAPTIONS}, 1, error=error)
+
+    reports = {
+        "metadata.json": Path(result["metadata_path"]).read_text(encoding="utf-8"),
+        "note.md": Path(result["note_path"]).read_text(encoding="utf-8"),
+        "stderr": result["stderr"],
+    }
+    for where, text in reports.items():
+        assert "SECRET123" not in text, where
+        assert "HTTP Error 403: Forbidden" in text and "timed out" in text, where
+
+
+def test_failed_run_hides_credentials_in_the_raised_error(run_ingest):
+    with pytest.raises(RuntimeError, match="timed out") as raised:
+        run_ingest({}, 1, error=f"ERROR: https://cdn.example.invalid/m?token=SECRET123 failed\n{STALLED}")
+    assert "SECRET123" not in str(raised.value)
+
+
+@pytest.mark.parametrize("urls", [("first", "second"), ("same", "same")], ids=["two-urls", "same-url-twice"])
+def test_runs_in_the_same_second_do_not_share_a_folder(run_ingest, monkeypatch, urls):
+    monkeypatch.setattr(ingest, "utc_timestamp_slug", lambda: "20261230-171500")
+    first, second = ("https://example.invalid/videos/" + "x" * 55 + name for name in urls)
+    kept = run_ingest({"source.info.json": INFO, "source.en.vtt": CAPTIONS}, 1, url=first)
+
+    with pytest.raises(RuntimeError, match="timed out"):
+        run_ingest({}, 1, url=second)
+
+    assert read_metadata(kept)["source_url"] == first
+    assert Path(kept["transcript_path"]).read_text(encoding="utf-8") == "Hello there\nSecond line"
+
+
+@pytest.mark.parametrize("leftover", ["source.f136.mp4", "source.fdash-video=1.mp4", "source.temp.mp4"])
+def test_leftover_track_is_not_the_video_after_a_retry_succeeds(run_ingest, monkeypatch, leftover):
+    def must_not_run(path, *args):
+        pytest.fail(f"unfinished file was used as the video: {path.name}")
+
+    monkeypatch.setattr(ingest, "probe_media", must_not_run)
+    monkeypatch.setattr(ingest, "extract_representative_frames", must_not_run)
+    result = run_ingest({"source.info.json": INFO, "source.en.vtt": CAPTIONS, leftover: "half"}, 1, then=[({}, 0)])
+
+    metadata = read_metadata(result)
+    assert metadata["video_file_missing"] is True
+    assert metadata["frames"] == []
+
+
+def test_finished_video_is_used_when_a_leftover_track_is_beside_it(run_ingest, monkeypatch):
+    probed = []
+    media = {"duration_seconds": 5.0, "size_bytes": 4, "format_name": "webm"}
+    monkeypatch.setattr(ingest, "probe_media", lambda path: probed.append(path.name) or media)
+    monkeypatch.setattr(ingest, "extract_representative_frames", lambda path, frames_dir: [])
+    run_ingest({"source.en.vtt": CAPTIONS, "source.f136.mp4": "half"}, 1, then=[({"source.webm": "full"}, 0)])
+
+    assert probed == ["source.webm"]
+
+
+@pytest.mark.parametrize("english", ["WEBVTT\n", "WEBVTT\n\nSTYLE\n::cue { color: lime; }\n"], ids=["header", "style"])
+def test_english_track_without_words_does_not_hide_spanish_captions(run_ingest, english):
+    spanish = CAPTIONS.replace("Hello there", "Hola").replace("Second line", "Segunda línea")
+    result = run_ingest({"source.info.json": INFO, "source.en.vtt": english, "source.es.vtt": spanish}, 1)
+
+    assert read_metadata(result)["subtitle_file"] == "source.es.vtt"
+    assert Path(result["transcript_path"]).read_text(encoding="utf-8") == "Hola\nSegunda línea"

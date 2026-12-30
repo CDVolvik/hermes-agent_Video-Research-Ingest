@@ -58,7 +58,7 @@ When onboarding or configuring the repo for someone else, agents should either:
 
 Agents should inspect `metadata.json` fields `transcript_source` (e.g. `faster-whisper:large-v3-turbo@cuda`) and `transcript_errors` (every failed transcription attempt, empty when none failed).
 
-If the video download fails but captions were saved, the run still succeeds from the captions. `metadata.json` then has `video_file_missing: true`, the reason in `video_error`, and no frames. Without usable captions the run fails as before.
+If the video download fails but captions were saved, the run still succeeds from the captions. `metadata.json` then has `video_file_missing: true`, the reason in `video_error` (links and credentials removed), and no frames. Without usable captions the run fails as before.
 
 ## Safe usage rules
 - Do not hard-code private vault paths.

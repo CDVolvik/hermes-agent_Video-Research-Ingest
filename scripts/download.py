@@ -8,7 +8,7 @@ import json
 import os
 import shutil
 
-from utils import clean_vtt_text, ensure_dir, is_url, run_command_optional, slugify, which_required
+from utils import clean_vtt_text, ensure_dir, is_url, redact_secrets, run_command_optional, slugify, which_required
 
 
 def acquire_source(input_value: str, work_dir: Path) -> dict[str, Any]:
@@ -42,11 +42,18 @@ def download_video(url: str, work_dir: Path) -> dict[str, Any]:
 
     video_error = download_with_fallbacks(url, output_pattern, work_dir)
 
+    # A finished video is exactly `source.<ext>`. Separate tracks and files still
+    # being merged carry another part (`source.f136.mp4`, `source.temp.mp4`), and
+    # a failed attempt can leave them beside a later one that succeeds.
     video_candidates = [
-        p for p in work_dir.iterdir() if p.is_file() and p.name.startswith("source.") and p.suffix not in (".json", ".srt", ".vtt", ".part", ".ytdl")
+        p for p in work_dir.iterdir() if p.is_file() and p.stem == "source" and p.suffix not in (".json", ".srt", ".vtt", ".part", ".ytdl")
     ]
     subtitle_candidates = sorted(
-        [p for p in work_dir.iterdir() if p.is_file() and p.name.startswith("source.") and p.suffix in (".vtt", ".srt")]
+        [
+            p
+            for p in work_dir.iterdir()
+            if p.is_file() and p.name.startswith("source.") and p.suffix in (".vtt", ".srt") and has_caption_text(p)
+        ]
     )
     info_candidates = [p for p in work_dir.iterdir() if p.is_file() and p.name.startswith("source.") and p.suffix == ".json"]
 
@@ -62,7 +69,7 @@ def download_video(url: str, work_dir: Path) -> dict[str, Any]:
         metadata = json.loads(info_path.read_text(encoding="utf-8"))
 
     subtitle_path = pick_best_subtitle(subtitle_candidates, (metadata.get("subtitles") or {}).keys())
-    if video_path is None and not has_caption_text(subtitle_path):
+    if video_path is None and subtitle_path is None:
         raise RuntimeError(video_error)
 
     title = metadata.get("title") or slugify(url)
@@ -83,8 +90,8 @@ def download_video(url: str, work_dir: Path) -> dict[str, Any]:
 
 
 
-def has_caption_text(path: Path | None) -> bool:
-    return path is not None and bool(clean_vtt_text(path.read_text(encoding="utf-8", errors="ignore")))
+def has_caption_text(path: Path) -> bool:
+    return bool(clean_vtt_text(path.read_text(encoding="utf-8", errors="ignore")))
 
 
 
@@ -143,7 +150,7 @@ def download_with_fallbacks(url: str, output_pattern: str, work_dir: Path) -> st
         result = run_command_optional(args, cwd=work_dir)
         if result.returncode == 0:
             return ""
-        last_error = (result.stderr or result.stdout or "").strip()
+        last_error = redact_secrets((result.stderr or result.stdout or "").strip())
 
     return f"yt-dlp failed after fallback attempts: {last_error}"
 

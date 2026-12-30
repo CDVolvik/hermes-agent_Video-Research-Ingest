@@ -19,6 +19,7 @@ from frames import extract_representative_frames
 from markdown import build_note
 from transcript import build_transcript
 from utils import (
+    create_run_dir,
     ensure_dir,
     get_output_dir,
     probe_media,
@@ -40,8 +41,7 @@ def parse_args():
 
 def main() -> None:
     args = parse_args()
-    output_root = ensure_dir(get_output_dir())
-    run_dir = ensure_dir(output_root / f"{utc_timestamp_slug()}-{slugify(args.input)[:50]}")
+    run_dir = create_run_dir(get_output_dir(), f"{utc_timestamp_slug()}-{slugify(args.input)[:50]}")
     frames_dir = ensure_dir(run_dir / "frames")
 
     source = acquire_source(args.input, run_dir)
