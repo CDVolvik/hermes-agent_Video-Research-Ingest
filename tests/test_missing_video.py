@@ -17,13 +17,19 @@ STALLED = "ERROR: [download] Got error: The read operation timed out. Giving up 
 
 
 def fake_yt_dlp(*attempts: tuple[dict[str, str], int], error: str = STALLED):
-    """Stand in for yt-dlp: each attempt leaves its files behind and exits with its code; the last one repeats."""
+    """Stand in for yt-dlp: each attempt leaves its files behind and exits with its code; the last one repeats.
+
+    A file holding "full" is a finished video, so it is reported the way yt-dlp does with --print-to-file.
+    """
     remaining = list(attempts)
 
     def run(args, cwd=None):
         files, returncode = remaining.pop(0) if len(remaining) > 1 else remaining[0]
         for name, text in files.items():
             (Path(cwd) / name).write_text(text, encoding="utf-8")
+            if text == "full":
+                with Path(args[args.index("--print-to-file") + 2]).open("a", encoding="utf-8") as report:
+                    report.write(f"{Path(cwd) / name}\n")
         return subprocess.CompletedProcess(args, returncode, "", error if returncode else "")
 
     return run
@@ -238,3 +244,38 @@ def test_file_reported_by_the_downloader_is_the_video(run_ingest, monkeypatch, p
 
     assert probed == ["source.newtype"]
     assert not (folders[0] / download.FINISHED_FILE_REPORT).exists()
+
+
+@pytest.mark.parametrize("leftover", ["half", "full"], ids=["not-reported", "reported-by-the-failed-attempt"])
+def test_video_from_a_failed_attempt_is_not_used_when_the_retry_names_no_file(run_ingest, probed, leftover):
+    """With --no-part, an interrupted download sits under its final name."""
+    result = run_ingest({"source.info.json": INFO, "source.en.vtt": CAPTIONS, "source.mp4": leftover}, 1, then=[({}, 0)])
+
+    metadata = read_metadata(result)
+    assert probed == []
+    assert metadata["video_file_missing"] is True
+    assert "no source video file was found" in metadata["video_error"]
+    assert metadata["frames"] == []
+    assert Path(result["transcript_path"]).read_text(encoding="utf-8") == "Hello there\nSecond line"
+
+
+def test_video_from_a_failed_attempt_without_captions_is_an_error(run_ingest):
+    with pytest.raises(RuntimeError, match="no source video file was found"):
+        run_ingest({"source.mp4": "half"}, 1, then=[({}, 0)])
+
+
+def test_video_named_by_the_retry_is_used_over_an_earlier_leftover(run_ingest, probed):
+    result = run_ingest({"source.en.vtt": CAPTIONS, "source.mp4": "half"}, 1, then=[({"source.webm": "full"}, 0)])
+
+    assert probed == ["source.webm"]
+    assert read_metadata(result)["video_file_missing"] is False
+
+
+def test_every_attempt_keeps_unfinished_downloads_under_another_name(tmp_path, monkeypatch):
+    """Otherwise `--no-part --no-overwrites` in yt-dlp's own config makes a retry report half a video as finished."""
+    calls = []
+    monkeypatch.setattr(download, "run_command_optional", lambda args, cwd=None: calls.append(args) or fake_yt_dlp(({}, 1))(args, cwd))
+    download.download_with_fallbacks(URL, str(tmp_path / "source.%(ext)s"), tmp_path)
+
+    assert len(calls) == 3
+    assert all("--part" in args for args in calls)

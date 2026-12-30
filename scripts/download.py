@@ -13,13 +13,6 @@ from utils import clean_vtt_text, ensure_dir, is_url, redact_secrets, run_comman
 # yt-dlp writes the path of each finished file here, inside the run folder.
 FINISHED_FILE_REPORT = "finished-file.txt"
 
-# The media types yt-dlp can produce, video first. Pictures, descriptions and
-# other files saved beside a video are not in this list.
-MEDIA_SUFFIXES = (
-    ".mp4 .mkv .webm .mov .avi .flv .m4v .mpg .mpeg .ogv .wmv .3gp .3g2 .f4v .mk3d .divx .asf .ts .m2ts .mts .vob .unknown_video "
-    ".m4a .mp3 .opus .ogg .aac .flac .wav .mka .weba .aiff .alac .ape .f4a .f4b .m4b .m4r .oga .ogx .spx .vorbis .wma"
-).split()
-
 
 def acquire_source(input_value: str, work_dir: Path) -> dict[str, Any]:
     if is_url(input_value):
@@ -96,18 +89,17 @@ def download_video(url: str, work_dir: Path) -> dict[str, Any]:
 
 
 def find_finished_video(work_dir: Path) -> Path | None:
-    """Return the file yt-dlp reported as finished, else a finished `source.<media type>`."""
-    report = work_dir / FINISHED_FILE_REPORT
-    if report.exists():
-        reported = [Path(line) for line in report.read_text(encoding="utf-8").splitlines() if line]
-        report.unlink()
-        if reported and reported[-1].is_file():
-            return reported[-1]
+    """Return the file the successful attempt reported as finished.
 
-    # Separate tracks and files still being merged carry another part
-    # (`source.f136.mp4`, `source.temp.mp4`), so the name must match exactly.
-    candidates = [p for p in work_dir.iterdir() if p.is_file() and p.stem == "source" and p.suffix.lower() in MEDIA_SUFFIXES]
-    return min(candidates, key=lambda p: MEDIA_SUFFIXES.index(p.suffix.lower()), default=None)
+    File names prove nothing: with `--no-part` a failed attempt leaves half a
+    video under its final name.
+    """
+    report = work_dir / FINISHED_FILE_REPORT
+    if not report.exists():
+        return None
+    reported = [Path(line) for line in report.read_text(encoding="utf-8").splitlines() if line]
+    report.unlink()
+    return reported[-1] if reported and reported[-1].is_file() else None
 
 
 
@@ -132,9 +124,13 @@ def download_with_fallbacks(url: str, output_pattern: str, work_dir: Path) -> st
         os.getenv("VIDEO_RESEARCH_FORMAT", "b[height<=720]/bv*[height<=720]+ba/b"),
         "-o",
         output_pattern,
+        # With `--no-part --no-overwrites` in yt-dlp's own config, a retry would
+        # report the half video of a failed attempt as finished.
+        "--part",
         "--print-to-file",
         "after_move:filepath",
-        FINISHED_FILE_REPORT,
+        # A full path, so a `--paths` setting in yt-dlp's own config cannot move it.
+        str(work_dir / FINISHED_FILE_REPORT),
     ]
     # yt-dlp >= 2026.12.12 with yt-dlp-ejs serves full formats from its default
     # clients; tv_simply now needs a GVS PO token. Override only when asked.
@@ -171,6 +167,8 @@ def download_with_fallbacks(url: str, output_pattern: str, work_dir: Path) -> st
 
     last_error = ""
     for args in attempts:
+        # Only the attempt that succeeds may name the finished video.
+        (work_dir / FINISHED_FILE_REPORT).unlink(missing_ok=True)
         result = run_command_optional(args, cwd=work_dir)
         if result.returncode == 0:
             return ""
