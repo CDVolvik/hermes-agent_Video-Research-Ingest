@@ -185,3 +185,56 @@ def test_english_track_without_words_does_not_hide_spanish_captions(run_ingest, 
 
     assert read_metadata(result)["subtitle_file"] == "source.es.vtt"
     assert Path(result["transcript_path"]).read_text(encoding="utf-8") == "Hola\nSegunda línea"
+
+
+SIDECARS = ["source.jpg", "source.webp", "source.png", "source.description", "source.url"]
+
+
+@pytest.mark.parametrize("sidecar", SIDECARS)
+def test_file_saved_beside_the_captions_is_not_the_video(run_ingest, monkeypatch, sidecar):
+    monkeypatch.setattr(ingest, "probe_media", lambda path: pytest.fail(f"used as the video: {path.name}"))
+    result = run_ingest({"source.info.json": INFO, "source.en.vtt": CAPTIONS, sidecar: "not a video"}, 1, then=[({}, 0)])
+
+    metadata = read_metadata(result)
+    assert metadata["video_file_missing"] is True
+    assert metadata["frames"] == []
+    assert Path(result["transcript_path"]).read_text(encoding="utf-8") == "Hello there\nSecond line"
+
+
+@pytest.fixture
+def probed(monkeypatch):
+    names = []
+    media = {"duration_seconds": 5.0, "size_bytes": 4, "format_name": "x"}
+    monkeypatch.setattr(ingest, "probe_media", lambda path: names.append(path.name) or media)
+    monkeypatch.setattr(ingest, "extract_representative_frames", lambda path, frames_dir: [])
+    return names
+
+
+@pytest.mark.parametrize("sidecar", SIDECARS)
+@pytest.mark.parametrize("video", ["source.mp4", "source.webm", "source.mkv", "source.unknown_video"])
+def test_real_video_is_used_when_another_file_is_beside_it(run_ingest, probed, sidecar, video):
+    result = run_ingest({"source.en.vtt": CAPTIONS, sidecar: "not a video"}, 1, then=[({video: "full"}, 0)])
+
+    assert probed == [video]
+    assert read_metadata(result)["video_file_missing"] is False
+
+
+def test_file_reported_by_the_downloader_is_the_video(run_ingest, monkeypatch, probed):
+    """The report wins over the names on disk, and leaves nothing extra in the run folder."""
+    folders = []
+
+    def run(args, cwd=None):
+        when_and_field, report = args[args.index("--print-to-file") + 1 :][:2]
+        assert when_and_field == "after_move:filepath"
+        folders.append(Path(cwd))
+        for name in ("source.jpg", "source.mp4", "source.newtype"):
+            (Path(cwd) / name).write_text("x", encoding="utf-8")
+        (Path(cwd) / "source.en.vtt").write_text(CAPTIONS, encoding="utf-8")
+        (Path(cwd) / report).write_text(f"{Path(cwd) / 'source.newtype'}\n", encoding="utf-8")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(sys.modules[__name__], "fake_yt_dlp", lambda *attempts, error: run)
+    run_ingest({}, 0)
+
+    assert probed == ["source.newtype"]
+    assert not (folders[0] / download.FINISHED_FILE_REPORT).exists()
